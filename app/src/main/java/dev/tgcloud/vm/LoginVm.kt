@@ -20,7 +20,6 @@ data class LoginUi(
     val busy: Boolean = false
 )
 
-/** Pure reducer — unit tested. TDLib alternates WaitPhoneNumber / WaitOtherDeviceConfirmation while a QR token is live. */
 fun stepFor(a: TdApi.AuthorizationState?, mode: LoginMode, hasCreds: Boolean): LoginStep = when {
     !hasCreds -> LoginStep.CREDS
     a is TdApi.AuthorizationStateWaitPhoneNumber -> if (mode == LoginMode.QR) LoginStep.LOADING else LoginStep.PHONE
@@ -35,11 +34,10 @@ class LoginVm(app: Application) : AndroidViewModel(app) {
     private val err = MutableStateFlow<String?>(null)
     private val busy = MutableStateFlow(false)
 
-    val state: StateFlow<LoginUi> =
-        combine(Tg.auth, mode, err, busy) { a, m, e, b ->
-            LoginUi(stepFor(a, m, Graph.store.hasCreds), m,
-                (a as? TdApi.AuthorizationStateWaitOtherDeviceConfirmation)?.link, e, b)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoginUi())
+    val state: StateFlow<LoginUi> = combine(Tg.auth, mode, err, busy) { a, m, e, b ->
+        LoginUi(stepFor(a, m, Graph.store.hasCreds), m,
+            (a as? TdApi.AuthorizationStateWaitOtherDeviceConfirmation)?.link, e, b)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LoginUi())
 
     init {
         viewModelScope.launch {
@@ -50,17 +48,25 @@ class LoginVm(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setMode(m: LoginMode) { mode.value = m; err.value = null }
+    fun setMode(m: LoginMode) {
+        mode.value = m
+        err.value = null
+        if (m == LoginMode.QR) qr()
+    }
 
     fun submitCreds(id: String, hash: String) {
         val apiId = id.trim().toIntOrNull()
-        if (apiId == null || apiId <= 0 || hash.isBlank()) { err.value = "Enter a valid API_ID (number) and API_HASH"; return }
+        if (apiId == null || apiId <= 0 || hash.isBlank()) {
+            err.value = "Enter a valid API_ID (number) and API_HASH"
+            return
+        }
         Graph.store.saveCreds(apiId, hash.trim())
         Tg.init(getApplication(), apiId, hash.trim(), Graph.store.dbKey())
     }
 
     private fun call(label: String, f: suspend () -> Unit) = viewModelScope.launch {
-        busy.value = true; err.value = null
+        busy.value = true
+        err.value = null
         try { f() } catch (e: Exception) { err.value = e.message ?: "$label failed" }
         busy.value = false
     }
@@ -68,4 +74,5 @@ class LoginVm(app: Application) : AndroidViewModel(app) {
     fun phone(p: String) = call("Login") { Tg.exec(TdApi.SetAuthenticationPhoneNumber(p.trim(), null)) }
     fun code(c: String) = call("Code") { Tg.exec(TdApi.CheckAuthenticationCode(c.trim())) }
     fun password(p: String) = call("Password") { Tg.exec(TdApi.CheckAuthenticationPassword(p)) }
+    fun qr() = call("QR login") { Tg.exec(TdApi.RequestQrCodeAuthentication(longArrayOf())) }
 }

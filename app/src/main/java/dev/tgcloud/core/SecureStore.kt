@@ -6,7 +6,6 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import java.security.SecureRandom
 
-/** All secrets (API creds + TDLib DB encryption key) live here, backed by Android Keystore. */
 class SecureStore(ctx: Context) {
     private val prefs = EncryptedSharedPreferences.create(
         ctx, "secure_prefs",
@@ -26,6 +25,10 @@ class SecureStore(ctx: Context) {
     val hasCreds: Boolean get() = apiId > 0 && apiHash.isNotBlank()
 
     fun saveCreds(id: Int, hash: String) { apiId = id; apiHash = hash }
+
+    fun clearCredentials() {
+        prefs.edit().remove("api_id").remove("api_hash").remove("db_key").apply()
+    }
 
     fun dbKey(): ByteArray {
         prefs.getString("db_key", null)?.let { return Base64.decode(it, Base64.NO_WRAP) }

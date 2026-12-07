@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.work.WorkManager
 
 data class SettingsUi(
     val name: String = "", val phone: String = "", val premium: Boolean = false,
@@ -46,11 +47,13 @@ class SettingsVm(app: Application) : AndroidViewModel(app) {
         Graph.store.saveCreds(apiId, hash.trim())
         refreshCreds()
         _state.update { it.copy(saved = true) }
-        // New creds apply on next app start / logout (existing TDLib session keeps its api params).
     }
 
     fun logout() = viewModelScope.launch {
-        Tg.logout()                                   // TDLib destroys its local session DB
+        WorkManager.getInstance(getApplication()).cancelAllWorkByTag("upload")
+        WorkManager.getInstance(getApplication()).cancelAllWorkByTag("download")
+        Tg.destroy()
         withContext(Dispatchers.IO) { Graph.db.clearAllTables() }
+        Graph.store.clearCredentials()
     }
 }
