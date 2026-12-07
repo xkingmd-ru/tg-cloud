@@ -29,7 +29,7 @@ object Tg {
         params = TdApi.SetTdlibParameters().apply {
             databaseDirectory = File(ctx.filesDir, "td").path
             filesDirectory = File(ctx.filesDir, "tdfiles").path
-            databaseEncryptionKey = key   // session DB encrypted; key lives in EncryptedSharedPreferences
+            databaseEncryptionKey = key
             useFileDatabase = true; useChatInfoDatabase = true; useMessageDatabase = true
             this.apiId = apiId; this.apiHash = apiHash
             systemLanguageCode = "en"; deviceModel = Build.MODEL
@@ -70,7 +70,7 @@ object Tg {
         repeat(tries) { attempt ->
             try { return exec(f) } catch (e: TgException) {
                 last = e
-                val wait = Regex("FLOOD(?:_PREMIUM)?_WAIT_(\\d+)").find(e.message)?.groupValues?.get(1)?.toLong()
+                val wait = Regex("FLOOD(?:_PREMIUM)?_WAIT_(\\d+)").find(e.message ?: "")?.groupValues?.get(1)?.toLong()
                 if (wait == null || attempt == tries - 1) throw e
                 delay((wait + 1) * 1000)
             }

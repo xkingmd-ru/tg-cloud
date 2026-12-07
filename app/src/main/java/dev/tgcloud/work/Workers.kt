@@ -31,8 +31,8 @@ private fun fgInfo(ctx: Context, title: String, pct: Int, id: Int): ForegroundIn
     return ForegroundInfo(id, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 }
 
-private fun request(clazz: Class<out CoroutineWorker>, data: Data, tag: String) =
-    OneTimeWorkRequestBuilder(clazz)
+private fun request(clazz: Class<out CoroutineWorker>, data: Data, tag: String): OneTimeWorkRequest =
+    OneTimeWorkRequest.Builder(clazz)
         .setInputData(data)
         .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         .addTag(tag)
@@ -40,7 +40,6 @@ private fun request(clazz: Class<out CoroutineWorker>, data: Data, tag: String) 
         .build()
 
 fun enqueueUpload(ctx: Context, uri: Uri, name: String) {
-    // Unique work per URI => no duplicate uploads.
     WorkManager.getInstance(ctx).enqueueUniqueWork(
         "up-$uri", ExistingWorkPolicy.KEEP,
         request(UploadWorker::class.java, workDataOf("uri" to uri.toString(), "name" to name), "upload")
@@ -55,51 +54,52 @@ fun enqueueDownload(ctx: Context, messageId: Long, fileId: Int, name: String, mi
     )
 }
 
-/**
- * Uploads to Saved Messages (peer = self) via TDLib sendMessage + InputFileLocal.
- * TDLib internally chunks large files into 512 KB parts (upload.saveBigFilePart) — official API only.
- */
+/** Uploads to Saved Messages via TDLib sendMessage + InputDocument(InputFileLocal). */
 class UploadWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) {
-    override suspend fun doWork(): Result = try {
-        val uri = inputData.getString("uri")!!.toUri()
-        val name = inputData.getString("name") ?: "file"
-        val cr = applicationContext.contentResolver
-        val size = cr.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
-        val me = Tg.me()
-        if (!Limits.ok(size, me.isPremium))
-            return Result.failure(workDataOf("err" to "File exceeds the ${Limits.limitLabel(me.isPremium)} Telegram limit"))
-        val nid = uri.hashCode()
-        setForeground(fgInfo(applicationContext, "Uploading $name", 0, nid))
+    override suspend fun doWork(): Result {
+        return try {
+            val uri = inputData.getString("uri")!!.toUri()
+            val name = inputData.getString("name") ?: "file"
+            val cr = applicationContext.contentResolver
+            val size = cr.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+            val me = Tg.me()
+            if (!Limits.ok(size, me.isPremium)) {
+                return Result.failure(workDataOf("err" to "File exceeds the ${Limits.limitLabel(me.isPremium)} Telegram limit"))
+            }
+            val nid = uri.hashCode()
+            setForeground(fgInfo(applicationContext, "Uploading $name", 0, nid))
 
-        val tmp = File(applicationContext.cacheDir, "up_${UUID.randomUUID()}")
-        cr.openInputStream(uri)!!.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            val tmp = File(applicationContext.cacheDir, "up_${UUID.randomUUID()}")
+            cr.openInputStream(uri)!!.use { input -> tmp.outputStream().use { input.copyTo(it) } }
 
-        coroutineScope {
-            val progress = launch {
-                Tg.files.filter { it.file.local.path == tmp.path }.collect { u ->
-                    val total = if (u.file.expectedSize > 0) u.file.expectedSize else u.file.size
-                    val pct = if (total > 0) (u.file.remote.uploadedSize * 100 / total).toInt().coerceIn(0, 100) else 0
-                    setProgress(workDataOf("name" to name, "pct" to pct))
-                    setForeground(fgInfo(applicationContext, "Uploading $name", pct, nid))
+            coroutineScope {
+                val progress = launch {
+                    Tg.files.filter { it.file.local.path == tmp.path }.collect { u ->
+                        val total = if (u.file.expectedSize > 0) u.file.expectedSize else u.file.size
+                        val pct = if (total > 0) (u.file.remote.uploadedSize * 100 / total).toInt().coerceIn(0, 100) else 0
+                        setProgress(workDataOf("name" to name, "pct" to pct))
+                        setForeground(fgInfo(applicationContext, "Uploading $name", pct, nid))
+                    }
                 }
+                val inputDocument = TdApi.InputDocument(TdApi.InputFileLocal(tmp.path), null, true)
+                val content = TdApi.InputMessageDocument().apply {
+                    document = inputDocument
+                    caption = TdApi.FormattedText(name, null)
+                }
+                val msg = Tg.execRetry(TdApi.SendMessage().apply { chatId = me.id; inputMessageContent = content })
+                progress.cancel()
+                tmp.delete()
+                val doc = (msg.content as? TdApi.MessageDocument)?.document
+                Graph.repo.save(
+                    FileEntity(msg.id, doc?.document?.id ?: 0, doc?.fileName ?: name,
+                        size, doc?.mimeType ?: "", msg.date * 1000L)
+                )
             }
-            val content = TdApi.InputMessageDocument().apply {
-                document = TdApi.InputFileLocal(tmp.path)
-                caption = TdApi.FormattedText(name, null)
-            }
-            val msg = Tg.execRetry(TdApi.SendMessage().apply { chatId = me.id; inputMessageContent = content })
-            progress.cancel()
-            tmp.delete()
-            val doc = (msg.content as? TdApi.MessageDocument)?.document
-            Graph.repo.save(
-                FileEntity(msg.id, doc?.document?.id ?: 0, doc?.fileName ?: name,
-                    size, doc?.mimeType ?: "", msg.date * 1000L)
-            )
+            Result.success()
+        } catch (e: Exception) {
+            if (runAttemptCount < 5) Result.retry()
+            else Result.failure(workDataOf("err" to (e.message ?: "Upload failed")))
         }
-        Result.success()
-    } catch (e: Exception) {
-        if (runAttemptCount < 5) Result.retry()
-        else Result.failure(workDataOf("err" to (e.message ?: "Upload failed")))
     }
 }
 
