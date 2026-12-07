@@ -47,7 +47,7 @@ fun FileDetailScreen(
 
             if (s.downloading) {
                 Text("Downloading… ${s.progress}%")
-                LinearProgressIndicator(f.progress(s.progress), Modifier.fillMaxWidth().testTag("dlProgress"))
+                LinearProgressIndicator(s.progress / 100f, Modifier.fillMaxWidth().testTag("dlProgress"))
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -109,6 +109,4 @@ fun DetailRoute(messageId: Long, onBack: () -> Unit, vm: DetailVm = viewModel())
     }
     FileDetailScreen(s, onBack, vm::download, vm::share, vm::openChatPicker,
         vm::forward, vm::closePicker, vm::delete, vm::saveMeta)
-}
-vm::closePicker, vm::delete, vm::saveMeta)
 }
