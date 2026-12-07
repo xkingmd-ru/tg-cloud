@@ -16,12 +16,15 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
+      # Android SDK is preinstalled on GitHub's ubuntu runners — just accept licenses.
+      - name: Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null 2>&1 || true
 
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: "8.4"
 
+      # TDLib comes from Maven Central (io.github.tdlib-android:core) — no NDK build needed.
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
 
